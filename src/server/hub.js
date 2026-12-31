@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import QRCode from 'qrcode';
@@ -46,6 +47,11 @@ import {
   findProjectIconPath,
 } from './icons.js';
 import {
+  buildProjectWorldMap,
+  getCachedProjectById,
+  saveProjectNextStep,
+} from './project-map.js';
+import {
   buildVoiceStatus,
   handleVoiceRespond,
 } from './voice.js';
@@ -68,6 +74,8 @@ const PUBLIC_ASSETS = new Set([
   '/app.js',
   '/homeview.css',
   '/homeview.js',
+  '/map.css',
+  '/map.js',
   '/icon.svg',
   '/apple-touch-icon.png',
   '/sw.js',
@@ -145,6 +153,10 @@ export async function createInControlHub(options = {}) {
   network.homeviewTailscalePairingUrl = network.tailscaleUrl
     ? `${network.tailscaleUrl}/homeview?token=${encodeURIComponent(token)}`
     : null;
+  network.mapPairingUrl = `${network.primaryProjectionUrl}/map?token=${encodeURIComponent(token)}`;
+  network.mapTailscalePairingUrl = network.tailscaleUrl
+    ? `${network.tailscaleUrl}/map?token=${encodeURIComponent(token)}`
+    : null;
   const homekit = createHomeKitBridge(store, {
     getSettings: loadUserSettings,
     advertise: options.advertiseHomeKit !== false,
@@ -204,7 +216,11 @@ export async function createInControlHub(options = {}) {
     if (req.method === 'GET' && queryToken && !pathname.startsWith('/api/')) {
       if (safeEqual(queryToken, token)) {
         const redirectTarget =
-          pathname === '/homeview' || pathname === '/homeview.html' ? '/homeview' : '/';
+          pathname === '/homeview' || pathname === '/homeview.html'
+            ? '/homeview'
+            : pathname === '/map' || pathname === '/map.html'
+              ? '/map'
+              : '/';
         res.writeHead(302, { 'Set-Cookie': sessionCookie(token), Location: redirectTarget });
         res.end();
         return;
@@ -599,13 +615,127 @@ export async function createInControlHub(options = {}) {
         return;
       }
 
-      // 11. Static file serving (Web UI / PWA & Apple HomeView Ambient Display)
+      // 10b. Civilization Empire Project World Map APIs
+      if (req.method === 'GET' && pathname === '/api/projects/map') {
+        const refresh = parsedUrl.searchParams.get('refresh') === '1';
+        const mapData = await buildProjectWorldMap(store, { refresh });
+        return sendJson(res, 200, mapData);
+      }
+
+      const mapProjIconMatch = pathname.match(/^\/api\/projects\/icon\/([^/]+)$/);
+      if (req.method === 'GET' && mapProjIconMatch) {
+        const projId = decodeURIComponent(mapProjIconMatch[1]);
+        let proj = getCachedProjectById(projId);
+        if (!proj) {
+          await buildProjectWorldMap(store);
+          proj = getCachedProjectById(projId);
+        }
+        const iconPath = proj ? findProjectIconPath(proj.workspace) : null;
+        if (!iconPath || !fs.existsSync(iconPath)) {
+          res.writeHead(404);
+          res.end('Not found');
+          return;
+        }
+        const ext = path.extname(iconPath).toLowerCase();
+        const mime = ext === '.svg' ? 'image/svg+xml' : 'image/png';
+        res.writeHead(200, {
+          'Content-Type': mime,
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'public, max-age=300',
+        });
+        res.end(fs.readFileSync(iconPath));
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/projects/next-step') {
+        const body = await readJsonBody(req);
+        const projId = typeof body.projectId === 'string' ? body.projectId : '';
+        let proj = getCachedProjectById(projId);
+        if (!proj && projId) {
+          await buildProjectWorldMap(store);
+          proj = getCachedProjectById(projId);
+        }
+        if (!proj) {
+          return sendJson(res, 404, { ok: false, error: 'Project not found' });
+        }
+        const saved = saveProjectNextStep(proj.workspace, body.nextStep || '');
+        return sendJson(res, 200, {
+          ok: true,
+          projectId: proj.id,
+          nextStep: saved?.nextStep || '',
+          updatedAt: saved?.updatedAt || null,
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/projects/focus') {
+        const body = await readJsonBody(req);
+        const projId = typeof body.projectId === 'string' ? body.projectId : '';
+        let proj = getCachedProjectById(projId);
+        if (!proj && projId) {
+          await buildProjectWorldMap(store);
+          proj = getCachedProjectById(projId);
+        }
+        if (!proj) {
+          return sendJson(res, 404, { ok: false, error: 'Project not found' });
+        }
+        // Prefer focusing a live agent stationed in this project
+        const liveAgent = Array.from(store.agents.values()).find((a) => {
+          if (!a.workspace) return false;
+          try {
+            const realA = fs.realpathSync(a.workspace);
+            return realA === proj.workspace || realA.startsWith(proj.workspace + path.sep);
+          } catch {
+            return a.workspace === proj.workspace;
+          }
+        });
+        if (liveAgent) {
+          const result = await focusAgentWindow(liveAgent);
+          return sendJson(res, 200, {
+            ...result,
+            message: result.ok ? `Focused ${liveAgent.name} (${proj.name})` : result.error,
+          });
+        }
+        if (process.platform === 'darwin' && fs.existsSync(proj.workspace)) {
+          await new Promise((resolve) => {
+            execFile('open', [proj.workspace], { timeout: 4000, shell: false }, () => resolve());
+          });
+          return sendJson(res, 200, { ok: true, message: `Opened ${proj.name} in Finder` });
+        }
+        return sendJson(res, 200, { ok: false, error: 'Opening workspace folder is only supported on macOS' });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/open-view') {
+        const remote = req.socket?.remoteAddress || '';
+        const isLoopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+        if (!isLoopback) {
+          return sendJson(res, 403, { ok: false, error: 'open-view is restricted to localhost' });
+        }
+        const body = await readJsonBody(req);
+        const viewPath = ['/map', '/homeview', '/'].includes(body.path) ? body.path : null;
+        if (!viewPath) {
+          return sendJson(res, 400, { ok: false, error: 'Unsupported view path' });
+        }
+        const query = body.demo ? '?demo=1' : '';
+        const targetUrl = `${network.localUrl}${viewPath}${query}`;
+        if (process.platform === 'darwin') {
+          await new Promise((resolve) => {
+            execFile('open', [targetUrl], { timeout: 4000, shell: false }, () => resolve());
+          });
+          return sendJson(res, 200, { ok: true, url: targetUrl });
+        }
+        return sendJson(res, 200, { ok: true, url: targetUrl, manual: true });
+      }
+
+      // 11. Static file serving (Web UI / PWA, Apple HomeView & Civilization Empire Map)
       let filePath =
         pathname === '/'
           ? path.join(PUBLIC_DIR, 'index.html')
-          : pathname === '/homeview'
+          : pathname === '/homeview' || pathname === '/homeview.html'
             ? path.join(PUBLIC_DIR, 'homeview.html')
-            : path.join(PUBLIC_DIR, pathname);
+            : pathname === '/map' || pathname === '/map.html'
+              ? path.join(PUBLIC_DIR, 'map.html')
+              : path.join(PUBLIC_DIR, pathname);
       // Prevent directory traversal (including sibling-prefix paths)
       const relPath = path.relative(PUBLIC_DIR, filePath);
       if (relPath.startsWith('..') || path.isAbsolute(relPath)) {

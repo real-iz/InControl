@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#07111a" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <title>TheOne · Empire Map</title>
+  <link rel="stylesheet" href="/map.css?v=3" />
+</head>
+<body>
+  <div class="civ-root">
+    <!-- Full-Viewport Interactive Civilization Hex Map Canvas -->
+    <canvas id="civ-canvas" class="civ-canvas" aria-label="Civilization-style interactive map of active projects"></canvas>
+
+    <!-- Floating Hover Tooltip -->
+    <div id="map-tooltip" class="map-tooltip hidden" role="tooltip"></div>
+
+    <!-- Top Civilization Yield Strip & Empire Bar -->
+    <header class="civ-topbar">
+      <div class="civ-brand">
+        <a href="/" class="civ-brand-link" title="Return to TheOne Side Panel">
+          <svg class="civ-ring-svg" width="26" height="26" viewBox="14 14 100 100" fill="none">
+            <defs>
+              <linearGradient id="civGold" x1="20" y1="16" x2="108" y2="110" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#fff6d6"/>
+                <stop offset="50%" stop-color="#e8c468"/>
+                <stop offset="100%" stop-color="#b88628"/>
+              </linearGradient>
+            </defs>
+            <circle cx="64" cy="64" r="41" stroke="url(#civGold)" stroke-width="7" stroke-opacity="0.95"/>
+            <circle cx="64" cy="64" r="32" stroke="#fff6d6" stroke-width="1.2" stroke-opacity="0.35" stroke-dasharray="3 5"/>
+            <path d="M64 33 C74 46 75 82 64 95 C53 82 54 46 64 33 Z" fill="url(#civGold)" fill-opacity="0.3"/>
+            <ellipse cx="64" cy="64" rx="4.2" ry="22" fill="url(#civGold)"/>
+            <ellipse cx="64" cy="64" rx="1.8" ry="14" fill="#07111a"/>
+          </svg>
+          <div class="civ-brand-copy">
+            <span class="civ-title">THEONE EMPIRE</span>
+            <span id="empire-turn" class="civ-turn">TURN — · LOADING…</span>
+          </div>
+        </a>
+        <span id="ws-pill" class="ws-pill" title="Live Hub WebSocket status">
+          <span class="ws-dot"></span>
+          <span class="ws-text">Live</span>
+        </span>
+      </div>
+
+      <!-- Civilization Resource Yields -->
+      <div class="civ-yields" role="group" aria-label="Empire Yields">
+        <button class="yield-chip" data-quick-filter="illuminated" title="Active / Illuminated Cities (activity in last 7d or live agents)">
+          <span class="yield-icon icon-city">🏛</span>
+          <span id="y-cities" class="yield-val">0/0</span>
+          <span class="yield-lbl">Active</span>
+        </button>
+        <button id="yield-alerts-btn" class="yield-chip yield-alert hidden" data-quick-filter="alerts" title="Jump to cities requiring input or review">
+          <span class="yield-icon">⚔</span>
+          <span id="y-alerts" class="yield-val">0</span>
+          <span class="yield-lbl">Action</span>
+        </button>
+        <button class="yield-chip" data-quick-filter="working" title="Live AI Coding Agents stationed across your cities">
+          <span class="yield-icon icon-unit">◈</span>
+          <span id="y-agents" class="yield-val">0</span>
+          <span class="yield-lbl">Units</span>
+        </button>
+        <div class="yield-chip static" title="Git commits across your empire in the last 7 days (Production)">
+          <span class="yield-icon icon-prod">⚙</span>
+          <span id="y-commits" class="yield-val">0</span>
+          <span class="yield-lbl">7d Commits</span>
+        </div>
+        <div class="yield-chip static" title="Uncommitted modified/untracked files across your repos">
+          <span class="yield-icon icon-unrest">🔥</span>
+          <span id="y-dirty" class="yield-val">0</span>
+          <span class="yield-lbl">Dirty</span>
+        </div>
+      </div>
+
+      <!-- Right Controls -->
+      <div class="civ-controls">
+        <div class="civ-search-wrap">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="map-search" type="search" placeholder="Find city… (/)" autocomplete="off" />
+        </div>
+
+        <div class="civ-filter-group" role="tablist" aria-label="Filter map">
+          <button class="civ-tab active" data-filter="all">All</button>
+          <button class="civ-tab" data-filter="illuminated">Active</button>
+          <button class="civ-tab" data-filter="alerts">Alerts</button>
+          <button class="civ-tab" data-filter="fog">Fog</button>
+        </div>
+
+        <button id="btn-toggle-fog" class="civ-btn" type="button" title="Toggle Fog of War on dormant repos">
+          <span>☁ Fog</span>
+        </button>
+        <button id="btn-next-briefing" class="civ-btn civ-btn-accent" type="button" title="What should I work on next across all projects? (N)">
+          <span>🧭 Next</span>
+          <span id="next-count-badge" class="next-count-badge">0</span>
+        </button>
+        <button id="btn-ledger" class="civ-btn" type="button" title="Open Empire Summary Ledger (table view of all projects)">
+          <span>📜 Ledger</span>
+        </button>
+        <button id="btn-refresh" class="civ-btn" type="button" title="Rescan local repos & git status (R)">
+          <span>↻</span>
+        </button>
+        <button id="btn-demo" class="civ-btn" type="button" title="Toggle Demo Empire">
+          <span>Demo</span>
+        </button>
+        <a href="/" class="civ-btn civ-btn-gold" title="Back to TheOne Side Panel">Panel</a>
+      </div>
+    </header>
+
+    <!-- Advisor Alert Stack (Urgent / Review notifications — Civ VI Advisor style) -->
+    <aside id="advisor-stack" class="advisor-stack" aria-live="polite"></aside>
+
+    <!-- Slide-Over City Inspector Panel -->
+    <aside id="city-inspector" class="city-inspector hidden" aria-label="City Inspector">
+      <div class="inspector-header">
+        <div class="inspector-crest-wrap">
+          <div id="insp-crest" class="inspector-crest">🏛</div>
+          <div>
+            <div class="inspector-title-row">
+              <h2 id="insp-name" class="inspector-name">City Name</h2>
+              <span id="insp-pop" class="inspector-pop">1</span>
+            </div>
+            <div id="insp-meta" class="inspector-meta">Capital · Information Era · Plains</div>
+          </div>
+        </div>
+        <button id="btn-close-inspector" class="inspector-close" type="button" aria-label="Close City Inspector">✕</button>
+      </div>
+
+      <div id="insp-body" class="inspector-body"></div>
+
+      <div class="inspector-footer">
+        <button id="btn-insp-focus" class="civ-btn civ-btn-gold full-btn" type="button">↗ Open / Focus on Mac</button>
+        <button id="btn-insp-center" class="civ-btn" type="button" title="Center camera on this city">◎ Center</button>
+      </div>
+    </aside>
+
+    <!-- Bottom-Left Camera Controls & Legend -->
+    <div class="civ-bottom-left">
+      <div class="zoom-controls">
+        <button id="btn-zoom-in" class="zoom-btn" type="button" title="Zoom In (+)">+</button>
+        <button id="btn-zoom-out" class="zoom-btn" type="button" title="Zoom Out (-)">−</button>
+        <button id="btn-zoom-fit" class="zoom-btn" type="button" title="Fit Entire Empire (F)">⊡</button>
+      </div>
+
+      <div class="civ-legend">
+        <span class="legend-item"><i class="lg-dot lg-input"></i>Input Needed</span>
+        <span class="legend-item"><i class="lg-dot lg-review"></i>Review</span>
+        <span class="legend-item"><i class="lg-dot lg-working"></i>Agent Working</span>
+        <span class="legend-item"><i class="lg-dot lg-active"></i>Active (7d)</span>
+        <span class="legend-item"><i class="lg-dot lg-fog"></i>Fog of War (&gt;30d)</span>
+      </div>
+    </div>
+
+    <!-- Bottom-Center Civ VI "NEXT MOVE" Action Dock -->
+    <div id="next-move-dock" class="next-move-dock hidden" role="region" aria-label="Recommended Next Move">
+      <button id="btn-next-move-main" class="next-move-main" type="button" title="Open What's Next briefing across all projects">
+        <span class="next-move-orb">🧭</span>
+        <span class="next-move-copy">
+          <span id="nm-kicker" class="next-move-kicker">NEXT MOVE · 1 OF 1</span>
+          <span id="nm-title" class="next-move-title">Loading strategic advisor…</span>
+        </span>
+      </button>
+      <button id="btn-next-move-cycle" class="next-move-cycle" type="button" title="Fly to next recommended project (N)">Next →</button>
+    </div>
+
+    <!-- Bottom-Right Interactive World Minimap -->
+    <div class="civ-minimap-wrap" title="Click or drag to pan the world camera">
+      <div class="minimap-label">WORLD OVERVIEW</div>
+      <canvas id="civ-minimap" width="210" height="132"></canvas>
+    </div>
+
+    <!-- What's Next Strategic Briefing Modal -->
+    <div id="next-modal" class="ledger-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="next-modal-title">
+      <div class="ledger-card next-briefing-card">
+        <div class="ledger-header">
+          <div>
+            <h2 id="next-modal-title">🧭 What's Next Across Your Empire</h2>
+            <p id="next-modal-subtitle" class="ledger-subtitle">Prioritized next moves from live agents, pinned notes, ACTION_LOG/TODO checklists &amp; git momentum</p>
+          </div>
+          <button id="btn-close-next" class="inspector-close" type="button" aria-label="Close What's Next Briefing">✕</button>
+        </div>
+        <div id="next-briefing-body" class="next-briefing-body"></div>
+      </div>
+    </div>
+
+    <!-- Empire Summary Ledger Modal (Bird's-Eye Table Toggle) -->
+    <div id="ledger-modal" class="ledger-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ledger-title">
+      <div class="ledger-card">
+        <div class="ledger-header">
+          <div>
+            <h2 id="ledger-title">Empire Chronicles &amp; Project Ledger</h2>
+            <p id="ledger-subtitle" class="ledger-subtitle">All discovered repositories &amp; live agent territories</p>
+          </div>
+          <button id="btn-close-ledger" class="inspector-close" type="button" aria-label="Close Ledger">✕</button>
+        </div>
+        <div id="ledger-table-wrap" class="ledger-table-wrap"></div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="civ-toast" class="civ-toast hidden"></div>
+  </div>
+
+  <script src="/map.js?v=3" type="module"></script>
+</body>
+</html>

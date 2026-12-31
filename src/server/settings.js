@@ -73,6 +73,7 @@ export const DEFAULT_SETTINGS = {
   railwayUrl: '', // Railway Collector service base URL (e.g. https://incontrol-archive.up.railway.app)
   railwayToken: '', // Bearer token for Railway Collector (masked on public API responses)
   railwayProjectUrl: '', // Optional Railway dashboard URL for quick linking
+  projectScanDirs: [], // Optional custom repo root dirs for Civilization Empire Map (auto-detects ~/Repo if empty)
   customFunctions: DEFAULT_FUNCTIONS,
 };
 
@@ -156,6 +157,12 @@ function normalizeSettings(raw = {}) {
     typeof raw.railwayProjectUrl === 'string' && raw.railwayProjectUrl.startsWith('https://railway.com/')
       ? raw.railwayProjectUrl.trim().slice(0, 256)
       : '';
+  const projectScanDirs = Array.isArray(raw.projectScanDirs)
+    ? raw.projectScanDirs
+        .filter((d) => typeof d === 'string' && d.trim())
+        .map((d) => d.trim().slice(0, 300))
+        .slice(0, 10)
+    : DEFAULT_SETTINGS.projectScanDirs;
 
   let customFunctions = DEFAULT_FUNCTIONS;
   if (Array.isArray(raw.customFunctions)) {
@@ -196,6 +203,7 @@ function normalizeSettings(raw = {}) {
     railwayUrl,
     railwayToken,
     railwayProjectUrl,
+    projectScanDirs,
     customFunctions,
   };
 }

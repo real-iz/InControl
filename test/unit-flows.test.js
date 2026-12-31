@@ -23,6 +23,11 @@ import {
   encryptWebPushPayload,
   validatePushEndpoint,
 } from '../src/server/webpush.js';
+import {
+  generateCitySuperlatticeCoords,
+  buildProjectWorldMap,
+  clearProjectMapCache,
+} from '../src/server/project-map.js';
 import crypto from 'node:crypto';
 
 const execFileAsync = promisify(execFile);
@@ -747,4 +752,98 @@ test('unit: Web Push VAPID ES256 JWT, RFC 8291 aes128gcm round-trip decryption, 
   assert.equal(validatePushEndpoint('https://169.254.169.254/latest/meta-data').ok, false);
   assert.equal(validatePushEndpoint('https://192.168.1.5/hook').ok, false);
   assert.equal(validatePushEndpoint('https://127.0.0.1:4747/api/state').ok, false);
+});
+
+test('unit: Civilization Empire Map superlattice spacing & repo/fog-of-war discovery', async () => {
+  // 1. Every pair of generated city coordinates must have axial hex distance >= 3
+  //    so radius-1 territories never collide or overlap.
+  const coords = generateCitySuperlatticeCoords(20);
+  assert.equal(coords.length, 20);
+  assert.deepEqual({ q: coords[0].q, r: coords[0].r }, { q: 0, r: 0 });
+  for (let i = 0; i < coords.length; i++) {
+    for (let j = i + 1; j < coords.length; j++) {
+      const dq = coords[i].q - coords[j].q;
+      const dr = coords[i].r - coords[j].r;
+      const dist = Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr));
+      assert.ok(dist >= 3, `Cities ${i} and ${j} too close: dist=${dist}`);
+    }
+  }
+
+  // 2. Scan a temporary root with an active repo, a dormant (Fog of War) repo, and a nested wrapper repo
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'incontrol-civ-map-'));
+  try {
+    const activeRepo = path.join(tmpRoot, 'alpha-app');
+    const dormantRepo = path.join(tmpRoot, 'ancient-archive');
+    const nestedRepo = path.join(tmpRoot, 'org-wrapper', 'nested-service');
+    fs.mkdirSync(activeRepo, { recursive: true });
+    fs.mkdirSync(dormantRepo, { recursive: true });
+    fs.mkdirSync(nestedRepo, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(activeRepo, 'package.json'),
+      JSON.stringify({ name: 'alpha-app', description: 'Active flagship service', dependencies: { next: '15.0.0' } })
+    );
+    fs.writeFileSync(path.join(activeRepo, 'README.md'), '# Alpha App\n\nPrimary active Next.js application.\n');
+    await execFileAsync('git', ['init', '-b', 'main'], { cwd: activeRepo });
+    await execFileAsync('git', ['config', 'user.email', 'dev@example.com'], { cwd: activeRepo });
+    await execFileAsync('git', ['config', 'user.name', 'Dev'], { cwd: activeRepo });
+    await execFileAsync('git', ['add', '.'], { cwd: activeRepo });
+    await execFileAsync('git', ['commit', '-m', 'feat: initial commit'], { cwd: activeRepo });
+    fs.writeFileSync(path.join(activeRepo, 'dirty.txt'), 'uncommitted change\n');
+
+    fs.writeFileSync(path.join(dormantRepo, 'README.md'), '# Ancient Archive\n\nAn old untouched repository.\n');
+    const sixtyDaysAgo = new Date(Date.now() - 60 * 86400 * 1000);
+    fs.utimesSync(dormantRepo, sixtyDaysAgo, sixtyDaysAgo);
+
+    fs.writeFileSync(path.join(nestedRepo, 'pyproject.toml'), '[project]\nname = "nested-service"\n');
+    fs.writeFileSync(
+      path.join(nestedRepo, 'ACTION_LOG.md'),
+      '# Action Log\n\n- [ ] Wire Stripe webhook and verify test charge\n- [x] Scaffold repo\n'
+    );
+
+    const store = new AgentStore();
+    store.upsertAgent({
+      id: 'agy-alpha',
+      name: 'Antigravity',
+      provider: 'antigravity',
+      workspace: activeRepo,
+      projectName: 'alpha-app',
+      status: 'needs_input',
+      currentTask: 'Ship Empire Map',
+      pendingPrompt: { question: 'Approve deployment?' },
+    });
+
+    clearProjectMapCache();
+    const map = await buildProjectWorldMap(store, { scanDirs: [tmpRoot], refresh: true });
+    assert.equal(map.ok, true);
+    assert.equal(map.cities.length, 3, 'Must discover active, dormant, and 1-level nested wrapper repo');
+
+    const alpha = map.cities.find((c) => c.name === 'alpha-app');
+    const dormant = map.cities.find((c) => c.name === 'ancient-archive');
+    const nested = map.cities.find((c) => c.name === 'nested-service');
+    assert.ok(alpha && dormant && nested);
+
+    assert.equal(alpha.isCapital, true, 'Most active/urgent city becomes Capital');
+    assert.equal(alpha.visibility, 'illuminated');
+    assert.equal(alpha.status, 'needs_input');
+    assert.equal(alpha.commits7d, 1);
+    assert.equal(alpha.dirtyCount, 1);
+    assert.equal(alpha.liveAgents.length, 1);
+    assert.ok(alpha.techStack.includes('Next.js'));
+    assert.equal(alpha.nextMove.category, 'unblock');
+
+    assert.equal(dormant.visibility, 'fog', 'Old untouched repo must be shrouded in Fog of War');
+    assert.equal(dormant.status, 'dormant');
+    assert.equal(dormant.nextMove.category, 'dormant');
+
+    assert.ok(nested.techStack.includes('Python'));
+    assert.equal(nested.openTodos.length, 1);
+    assert.match(nested.openTodos[0].text, /Wire Stripe webhook/);
+    assert.equal(nested.nextMove.category, 'todo');
+    assert.ok(Array.isArray(map.nextMoves) && map.nextMoves.length >= 2);
+    assert.equal(map.nextMoves[0].cityId, alpha.id, 'Unblock move must rank #1 in empire nextMoves queue');
+  } finally {
+    clearProjectMapCache();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });

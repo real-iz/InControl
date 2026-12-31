@@ -1250,6 +1250,32 @@ $('#brand-logo-trigger')?.addEventListener('click', () => {
   $('#settings-pane-functions')?.classList.add('hidden');
   $('#settings-pane-appearance')?.classList.remove('hidden');
 });
+async function openEmpireMap() {
+  const pathUrl = DEMO_MODE ? '/map?demo=1' : '/map';
+  if (document.documentElement.classList.contains('macos-panel')) {
+    try {
+      await fetch('/api/open-view', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: '/map', demo: DEMO_MODE }),
+      });
+      toast('Opened Empire Map in browser');
+      return;
+    } catch {}
+  }
+  const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.matchMedia('(display-mode: standalone)').matches;
+  if (isMobile) {
+    window.location.href = pathUrl;
+  } else {
+    window.open(pathUrl, '_blank', 'noopener');
+  }
+}
+$('#btn-empire-map')?.addEventListener('click', openEmpireMap);
+$('#btn-open-map-drawer')?.addEventListener('click', () => {
+  $('#advanced-drawer')?.classList.add('hidden');
+  $('#btn-advanced')?.classList.remove('active');
+  openEmpireMap();
+});
 $('#btn-tile-panel')?.addEventListener('click', () => {
   window.webkit?.messageHandlers?.windowDrag?.postMessage('tile');
   toast('Snapped & fitted active window');

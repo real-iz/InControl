@@ -1367,3 +1367,96 @@ test('flow: 20-second interactive demo seeds 3 lanes, blocks on Bash gate, and r
     await hub.close();
   }
 });
+
+test('flow: Civilization Empire Map (/map, /api/projects/map, token redirect, and /api/open-view guard)', async () => {
+  const hub = await createInControlHub({
+    port: 0,
+    localOnly: true,
+    macNotifications: false,
+    token: 'map-flow-token-99',
+    autoWatch: false,
+    homekit: false,
+  });
+  const port = hub.server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Static /map HTML and assets load cleanly
+    const htmlRes = await fetch(`${base}/map`);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert.match(html, /civ-canvas/);
+    assert.match(html, /THEONE EMPIRE/);
+
+    const jsRes = await fetch(`${base}/map.js`);
+    assert.equal(jsRes.status, 200);
+    const cssRes = await fetch(`${base}/map.css`);
+    assert.equal(cssRes.status, 200);
+
+    // 2. Pairing ?token= redirect preserves /map destination and sets HttpOnly session cookie
+    const pairRes = await fetch(`${base}/map?token=map-flow-token-99`, { redirect: 'manual' });
+    assert.equal(pairRes.status, 302);
+    assert.equal(pairRes.headers.get('location'), '/map');
+    assert.match(pairRes.headers.get('set-cookie') || '', /incontrol_token=/);
+
+    // 3. Register a live agent and verify /api/projects/map overlays it onto its city
+    await fetch(`${base}/api/agents/event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'map-test-agent',
+        name: 'Claude Code',
+        provider: 'claude-code',
+        workspace: ROOT,
+        projectName: 'InControl',
+        status: 'working',
+        currentTask: 'Charting Empire Map',
+      }),
+    });
+
+    const mapRes = await (await fetch(`${base}/api/projects/map?refresh=1`)).json();
+    assert.equal(mapRes.ok, true);
+    assert.ok(Array.isArray(mapRes.cities) && mapRes.cities.length >= 1);
+    const incontrolCity = mapRes.cities.find((c) => c.workspace === fs.realpathSync(ROOT));
+    assert.ok(incontrolCity, 'Current InControl repo must appear as a city on the map');
+    assert.equal(incontrolCity.visibility, 'illuminated');
+    assert.ok(incontrolCity.liveAgents.some((a) => a.id === 'map-test-agent'));
+    assert.ok(Array.isArray(mapRes.nextMoves));
+
+    // 3b. Pinning & clearing a custom Next Step via /api/projects/next-step persists across reads
+    const pinRes = await (
+      await fetch(`${base}/api/projects/next-step`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: incontrolCity.id, nextStep: 'Deploy native iPhone app' }),
+      })
+    ).json();
+    assert.equal(pinRes.ok, true);
+    assert.equal(pinRes.nextStep, 'Deploy native iPhone app');
+
+    const afterPin = await (await fetch(`${base}/api/projects/map`)).json();
+    const pinnedCity = afterPin.cities.find((c) => c.id === incontrolCity.id);
+    assert.equal(pinnedCity.customNextStep, 'Deploy native iPhone app');
+    assert.equal(pinnedCity.nextMove.category, 'pinned');
+
+    const clearRes = await (
+      await fetch(`${base}/api/projects/next-step`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: incontrolCity.id, nextStep: '' }),
+      })
+    ).json();
+    assert.equal(clearRes.ok, true);
+    assert.equal(clearRes.nextStep, '');
+
+    // 4. /api/open-view strictly rejects non-allowlisted paths
+    const badView = await fetch(`${base}/api/open-view`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: '/etc/passwd' }),
+    });
+    assert.equal(badView.status, 400);
+  } finally {
+    await hub.close();
+  }
+});
